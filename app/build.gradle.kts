@@ -9,7 +9,8 @@ android {
 
     defaultConfig {
         applicationId = "com.alskitchen.printer"
-        minSdk = 24
+        // StarXpand SDK (stario10) requires Android 8.0+ (API 26)
+        minSdk = 26
         targetSdk = 34
         versionCode = 1
         versionName = "1.0"
@@ -32,4 +33,7 @@ android {
 dependencies {
     implementation("androidx.core:core-ktx:1.12.0")
     implementation("androidx.appcompat:appcompat:1.6.1")
+    implementation("com.starmicronics:stario10:1.13.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-jdk8:1.7.3")
 }
