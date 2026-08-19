@@ -156,12 +156,14 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- Receipt formatting ----------
 
+    private data class ReceiptItem(val qty: Int, val name: String)
+
     private fun buildReceiptLines(orderJson: String): List<String> {
         val order = JSONObject(orderJson)
         val name = order.optString("customer_name", "-")
         val phone = order.optString("customer_phone", "-")
         val total = order.optString("total_price", "")
-        val items = order.optJSONArray("order_items") ?: JSONArray()
+        val items = extractItems(order)
 
         val sep = "-".repeat(RECEIPT_CHARS)
         val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
@@ -171,23 +173,104 @@ class MainActivity : AppCompatActivity() {
         lines += "Customer: $name"
         lines += "Phone:    $phone"
         lines += sep
-        for (i in 0 until items.length()) {
-            val item = items.opt(i)
-            if (item is JSONObject) {
-                val itemName = item.optString("name", item.optString("item_name", "?"))
-                val qty = item.optInt("quantity", 1)
-                val price = item.optString("price", "")
-                lines += padLine("${qty}x $itemName", price)
-            } else {
-                lines += item.toString()
+        if (items.isNotEmpty()) {
+            lines += padLine("ITEM", "QTY")
+            lines += sep
+            items.forEachIndexed { i, item ->
+                val label = "${i + 1}. ${item.name}"
+                // Wrap long item names; the qty goes on the item's last line.
+                val wrapped = wrapText(label, RECEIPT_CHARS - 5)
+                wrapped.forEachIndexed { j, row ->
+                    lines += if (j == wrapped.size - 1) {
+                        padLine(row, item.qty.toString())
+                    } else {
+                        row
+                    }
+                }
+                lines += sep
             }
         }
-        lines += sep
         if (total.isNotEmpty()) {
             lines += padLine("TOTAL", "$$total")
+            lines += sep
         }
         lines += timestamp
+        lines += ""
+        lines += center("Thank you!")
         return lines
+    }
+
+    /**
+     * The dashboard sends a parsed `items` array of {qty, name}. Older pages
+     * (or a reprint from a cached tab) only carry the raw free-form
+     * `order_items` string from Retell/Zapier — parse it the same way the
+     * dashboard does: split on commas/newlines, leading "2x"/"x2"/"2 " = qty.
+     */
+    private fun extractItems(order: JSONObject): List<ReceiptItem> {
+        val parsed = order.optJSONArray("items")
+        if (parsed != null && parsed.length() > 0) {
+            return (0 until parsed.length()).mapNotNull { i ->
+                val item = parsed.optJSONObject(i) ?: return@mapNotNull null
+                ReceiptItem(item.optInt("qty", 1), item.optString("name", "?"))
+            }
+        }
+        // Legacy payloads may carry order_items as an array of objects.
+        val legacy = order.optJSONArray("order_items")
+        if (legacy != null) {
+            return (0 until legacy.length()).map { i ->
+                val item = legacy.opt(i)
+                if (item is JSONObject) {
+                    ReceiptItem(
+                        item.optInt("quantity", 1),
+                        item.optString("name", item.optString("item_name", "?"))
+                    )
+                } else {
+                    ReceiptItem(1, item.toString())
+                }
+            }
+        }
+        return parseItemsText(order.optString("order_items", ""))
+    }
+
+    private fun parseItemsText(text: String): List<ReceiptItem> {
+        if (text.isBlank()) return emptyList()
+        val xQty = Regex("^(\\d+)\\s*[xX]\\s+(.+)$")
+        val qtyX = Regex("^[xX]\\s*(\\d+)\\s+(.+)$")
+        val bareQty = Regex("^(\\d+)\\s+(.+)$")
+        return text.split(',', '\n')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .map { part ->
+                val m = xQty.find(part) ?: qtyX.find(part) ?: bareQty.find(part)
+                if (m != null) {
+                    ReceiptItem(m.groupValues[1].toInt(), m.groupValues[2].trim())
+                } else {
+                    ReceiptItem(1, part)
+                }
+            }
+    }
+
+    private fun wrapText(text: String, width: Int): List<String> {
+        val lines = mutableListOf<String>()
+        var current = StringBuilder()
+        for (word in text.split(' ')) {
+            when {
+                current.isEmpty() -> current.append(word)
+                current.length + 1 + word.length <= width -> current.append(' ').append(word)
+                else -> {
+                    lines += current.toString()
+                    // Continuation lines are indented under the item number.
+                    current = StringBuilder("   $word")
+                }
+            }
+        }
+        if (current.isNotEmpty()) lines += current.toString()
+        return lines
+    }
+
+    private fun center(text: String): String {
+        val pad = (RECEIPT_CHARS - text.length) / 2
+        return if (pad > 0) " ".repeat(pad) + text else text
     }
 
     private fun padLine(left: String, right: String): String {
