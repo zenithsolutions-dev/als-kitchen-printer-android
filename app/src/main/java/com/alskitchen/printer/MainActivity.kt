@@ -9,6 +9,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
@@ -35,7 +37,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.future.await
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -134,7 +139,63 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- JavaScript bridge ----------
 
+    private var alarmJob: Job? = null
+
     inner class PrinterBridge {
+        /**
+         * Loud new-order alert. Called by the dashboard instead of its web
+         * beep: WebView audio starts suspended until a user gesture and plays
+         * at whatever the media volume happens to be, so a kitchen tablet
+         * that nobody touches would stay silent. ToneGenerator at MAX_VOLUME
+         * is not subject to any of that.
+         */
+        @JavascriptInterface
+        fun beep() {
+            lifecycleScope.launch(Dispatchers.IO) {
+                try {
+                    val tone = ToneGenerator(AudioManager.STREAM_MUSIC, ToneGenerator.MAX_VOLUME)
+                    repeat(3) {
+                        tone.startTone(ToneGenerator.TONE_CDMA_ABBR_ALERT, 350)
+                        delay(500)
+                    }
+                    tone.release()
+                } catch (e: Exception) {
+                    // no audio hardware / tone generator busy — ignore
+                }
+            }
+        }
+
+        /**
+         * Rings continuously until stopAlarm() — the dashboard keeps it going
+         * until every waiting order has been ACCEPTED. Idempotent: calling it
+         * while already ringing does nothing.
+         */
+        @JavascriptInterface
+        fun startAlarm() {
+            if (alarmJob?.isActive == true) return
+            alarmJob = lifecycleScope.launch(Dispatchers.IO) {
+                val tone = try {
+                    ToneGenerator(AudioManager.STREAM_MUSIC, ToneGenerator.MAX_VOLUME)
+                } catch (e: Exception) {
+                    return@launch
+                }
+                try {
+                    while (isActive) {
+                        tone.startTone(ToneGenerator.TONE_CDMA_ABBR_ALERT, 350)
+                        delay(650)
+                    }
+                } finally {
+                    tone.release()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun stopAlarm() {
+            alarmJob?.cancel()
+            alarmJob = null
+        }
+
         @JavascriptInterface
         fun print(orderJson: String) {
             val mac = getSavedPrinterMac()
