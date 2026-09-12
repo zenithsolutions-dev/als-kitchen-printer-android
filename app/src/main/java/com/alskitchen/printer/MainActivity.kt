@@ -9,6 +9,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
@@ -82,7 +83,13 @@ class MainActivity : AppCompatActivity() {
             true
         }
 
-        webView.loadUrl(DASHBOARD_URL)
+        // This tablet is the Nepean kitchen: the dashboard shows one branch per
+        // URL and renders a branch chooser (no orders, no printing) without it.
+        val dashboardUrl = Uri.parse(DASHBOARD_URL).buildUpon()
+            .appendQueryParameter("location", "nepean")
+            .build()
+            .toString()
+        webView.loadUrl(dashboardUrl)
     }
 
     @Deprecated("Deprecated in Android 13, still the simplest for this app")

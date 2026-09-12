@@ -12,8 +12,8 @@ android {
         // StarXpand SDK (stario10) requires Android 8.0+ (API 26)
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1-nepean"
     }
 
     buildTypes {
