@@ -38,6 +38,8 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -61,6 +63,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private lateinit var webView: WebView
+
+    // The printer takes one Bluetooth connection at a time, and the dashboard sends every
+    // new order of a poll at once: without this the second ticket can fail to print.
+    private val printMutex = Mutex()
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -333,26 +339,28 @@ class MainActivity : AppCompatActivity() {
         val bitmap = createReceiptBitmap(lines)
 
         lifecycleScope.launch(Dispatchers.IO) {
-            try {
-                val builder = StarXpandCommandBuilder()
-                builder.addDocument(
-                    DocumentBuilder().addPrinter(
-                        PrinterBuilder()
-                            .actionPrintImage(ImageParameter(bitmap, PRINT_WIDTH_PX))
-                            .actionCut(CutType.Partial)
-                    )
-                )
-                val commands = builder.getCommands()
-
-                printer.openAsync().await()
-                printer.printAsync(commands).await()
-                runOnUiThread { toast("Receipt sent to printer") }
-            } catch (e: Exception) {
-                runOnUiThread { toast("Print failed: ${e.message}") }
-            } finally {
+            printMutex.withLock {
                 try {
-                    printer.closeAsync().await()
-                } catch (_: Exception) {
+                    val builder = StarXpandCommandBuilder()
+                    builder.addDocument(
+                        DocumentBuilder().addPrinter(
+                            PrinterBuilder()
+                                .actionPrintImage(ImageParameter(bitmap, PRINT_WIDTH_PX))
+                                .actionCut(CutType.Partial)
+                        )
+                    )
+                    val commands = builder.getCommands()
+
+                    printer.openAsync().await()
+                    printer.printAsync(commands).await()
+                    runOnUiThread { toast("Receipt sent to printer") }
+                } catch (e: Exception) {
+                    runOnUiThread { toast("Print failed: ${e.message}") }
+                } finally {
+                    try {
+                        printer.closeAsync().await()
+                    } catch (_: Exception) {
+                    }
                 }
             }
         }
