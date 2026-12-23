@@ -23,7 +23,6 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.lifecycleScope
 import com.starmicronics.stario10.InterfaceType
 import com.starmicronics.stario10.StarConnectionSettings
 import com.starmicronics.stario10.StarPrinter
@@ -35,9 +34,13 @@ import com.starmicronics.stario10.starxpandcommand.printer.ImageParameter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -58,6 +61,14 @@ class MainActivity : AppCompatActivity() {
         private const val PREFS_NAME = "printer_prefs"
         private const val KEY_PRINTER_MAC = "printer_mac"
         private const val PERMISSION_REQUEST_CODE = 100
+
+        // The printer takes one Bluetooth connection at a time, and the dashboard sends every
+        // new order of a poll at once: without this the second ticket can fail to print.
+        private val printMutex = Mutex()
+
+        // Not lifecycleScope: the dashboard has already marked these orders as printed, so a
+        // ticket that is waiting must still print when Android recreates the screen.
+        private val printScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 
     private lateinit var webView: WebView
@@ -332,27 +343,29 @@ class MainActivity : AppCompatActivity() {
         val printer = StarPrinter(settings, applicationContext)
         val bitmap = createReceiptBitmap(lines)
 
-        lifecycleScope.launch(Dispatchers.IO) {
-            try {
-                val builder = StarXpandCommandBuilder()
-                builder.addDocument(
-                    DocumentBuilder().addPrinter(
-                        PrinterBuilder()
-                            .actionPrintImage(ImageParameter(bitmap, PRINT_WIDTH_PX))
-                            .actionCut(CutType.Partial)
-                    )
-                )
-                val commands = builder.getCommands()
-
-                printer.openAsync().await()
-                printer.printAsync(commands).await()
-                runOnUiThread { toast("Receipt sent to printer") }
-            } catch (e: Exception) {
-                runOnUiThread { toast("Print failed: ${e.message}") }
-            } finally {
+        printScope.launch {
+            printMutex.withLock {
                 try {
-                    printer.closeAsync().await()
-                } catch (_: Exception) {
+                    val builder = StarXpandCommandBuilder()
+                    builder.addDocument(
+                        DocumentBuilder().addPrinter(
+                            PrinterBuilder()
+                                .actionPrintImage(ImageParameter(bitmap, PRINT_WIDTH_PX))
+                                .actionCut(CutType.Partial)
+                        )
+                    )
+                    val commands = builder.getCommands()
+
+                    printer.openAsync().await()
+                    printer.printAsync(commands).await()
+                    runOnUiThread { toast("Receipt sent to printer") }
+                } catch (e: Exception) {
+                    runOnUiThread { toast("Print failed: ${e.message}") }
+                } finally {
+                    try {
+                        printer.closeAsync().await()
+                    } catch (_: Exception) {
+                    }
                 }
             }
         }
